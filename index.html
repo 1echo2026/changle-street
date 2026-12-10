@@ -27,9 +27,10 @@
        background:radial-gradient(circle at 50% 42%,#2a2018 0%,#0b0d10 78%);color:#efe4cf;text-align:center}
   #start h1{font-size:34px;letter-spacing:.42em;font-weight:500;margin-bottom:10px;text-indent:.42em}
   #start .sub{font-size:13px;letter-spacing:.3em;color:#a8967e;margin-bottom:38px}
-  #start .keys{font-size:13px;line-height:2.1;color:#c9bda8;margin-bottom:34px}
-  #start .keys span{display:inline-block;min-width:74px;color:#e8d9c0;border:1px solid rgba(226,206,168,.28);
-       padding:1px 8px;margin-right:10px;border-radius:2px;font-size:12px}
+  #start .keys{display:grid;grid-template-columns:repeat(3,auto);gap:12px 34px;font-size:13px;color:#c9bda8;margin-bottom:36px;justify-items:start}
+  #start .keys div{display:flex;align-items:center;gap:9px;white-space:nowrap}
+  #start .keys span{min-width:66px;text-align:center;color:#e8d9c0;border:1px solid rgba(226,206,168,.28);
+       padding:3px 9px;border-radius:2px;font-size:12px;letter-spacing:.08em}
   #enter{background:transparent;border:1px solid #b8875f;color:#f2e3c9;padding:13px 46px;font-size:14px;
        letter-spacing:.3em;cursor:pointer;transition:.25s;text-indent:.3em}
   #enter:hover{background:#8a2f26;border-color:#c8755c}
@@ -57,8 +58,11 @@
   <h1>长乐街</h1>
   <div class="sub">永 宁 坊 · 一 百 九 十 米</div>
   <div class="keys">
-    <div><span>W A S D</span>行走　<span>Shift</span>疾行</div>
-    <div><span>鼠标</span>转头　<span>E</span>与人交谈　<span>1 2 3</span>换时段</div>
+    <div><span>W A S D</span>行走</div>
+    <div><span>Shift</span>疾行</div>
+    <div><span>鼠标</span>转头</div>
+    <div><span>E</span>与人交谈</div>
+    <div><span>1 2 3</span>换时段</div>
     <div><span>Esc</span>释放鼠标</div>
   </div>
   <button id="enter">进 入 街 市</button>
@@ -1026,6 +1030,7 @@ window.addEventListener("load", () => { if(params.get("shot")) { render(); } });
 </script>
 </body>
 </html>
+
 
 
 
