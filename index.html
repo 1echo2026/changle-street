@@ -232,6 +232,13 @@ function buildStreet(m){
   for(const z of [-6.55, 6.55]){
     m.box((S.x0+S.x1)/2, 0.055, z, S.x1-S.x0+20, 0.11, 0.55, [lin(168),lin(162),lin(150)], {j:0.05});
   }
+  /* 檐下地面阴影带（假 AO，让铺面踩在地上而不是浮着） */
+  for(const s of [-1, 1]){
+    m.quad([S.x0-4, 0.016, s*6.50], [S.x1+4, 0.016, s*6.50],
+           [S.x1+4, 0.016, s*5.30], [S.x0-4, 0.016, s*5.30], col([lin(84),lin(76),lin(66)], 0.05));
+    m.quad([S.x0-4, 0.015, s*5.30], [S.x1+4, 0.015, s*5.30],
+           [S.x1+4, 0.015, s*4.55], [S.x0-4, 0.015, s*4.55], col([lin(110),lin(101),lin(89)], 0.05));
+  }
 
   /* ---- 商铺 ---- */
   const slotN=[], slotS=[];
@@ -309,6 +316,7 @@ function buildStreet(m){
     const s = i%2 ? 1 : -1;
     banner(m, x, 4.05, s*6.24, C.woodD);
   }
+  props(m);
 
   /* ---- 外围民居 ---- */
   for(let i=0;i<34;i++){
@@ -322,6 +330,32 @@ function buildStreet(m){
   }
 }
 
+function props(m){
+  for(let i=0;i<26;i++){
+    const x = 8 + i*7.6 + (R()-0.5)*2.2;
+    const s = (i%2 ? 1 : -1);
+    const z = s*(4.55 + R()*0.75);
+    const k = i%5;
+    if(k===0){            // 水缸
+      m.cyl(x, 0, z, 0.34, 0.62, [lin(96),lin(92),lin(84)], 10);
+      m.cyl(x, 0.62, z, 0.36, 0.06, [lin(122),lin(116),lin(106)], 10);
+    } else if(k===1){     // 木桶
+      m.cyl(x, 0, z, 0.26, 0.55, [lin(122),lin(88),lin(58)], 9);
+      m.cyl(x, 0.30, z, 0.275, 0.05, [lin(84),lin(66),lin(50)], 9);
+    } else if(k===2){     // 石墩
+      m.box(x, 0.22, z, 0.42, 0.44, 0.42, [lin(138),lin(133),lin(122)]);
+      m.box(x, 0.47, z, 0.30, 0.10, 0.30, [lin(126),lin(121),lin(110)]);
+    } else if(k===3){     // 木箱
+      m.box(x, 0.20, z, 0.62, 0.40, 0.46, [lin(132),lin(96),lin(62)], {ry:(R()-0.5)*0.6});
+      m.box(x, 0.42, z, 0.64, 0.05, 0.48, [lin(104),lin(74),lin(48)]);
+    } else {              // 竹筐堆
+      for(let j=0;j<3;j++)
+        m.cyl(x+(R()-0.5)*0.3, j*0.24, z+(R()-0.5)*0.3, 0.28, 0.24, [lin(152),lin(126),lin(80)], 7);
+    }
+    solid(x-0.36, x+0.36, z-0.36, z+0.36);
+  }
+}
+
 /* 单间商铺 */
 function shop(m, x, side, variant){
   const half = S.half;          // 街沿
@@ -332,6 +366,20 @@ function shop(m, x, side, variant){
 
   // 一层墙体
   m.box(x, H1/2, cz, W, H1, d, C.wall, {j:0.05});
+  // 石勒脚
+  m.box(x, 0.20, cz, W+0.10, 0.40, d+0.10, [lin(150),lin(145),lin(133)], {j:0.05});
+  // 檐下阴影带（模拟出檐遮挡）
+  m.box(x, H1-0.26, side*(half+0.015), W-0.06, 0.52, 0.04, col([lin(88),lin(68),lin(52)],0.04));
+  // 一层左侧格扇窗（井字棂条 + 窗纸）
+  const gx0 = -W/2 + 0.55, gx1 = -2.15, gxm = (gx0+gx1)/2, gw = gx1-gx0;
+  m.box(x+gxm, 1.95, side*(half+0.07), gw, 2.05, 0.04, [lin(206),lin(192),lin(164)]);
+  for(let k=0;k<=2;k++){
+    const dx = gx0 + gw*k/2;
+    m.box(x+dx, 1.95, side*(half+0.10), 0.09, 2.10, 0.07, C.woodD);
+  }
+  m.box(x+gxm, 1.95, side*(half+0.10), gw, 0.08, 0.07, C.woodD);
+  m.box(x+gxm, 2.98, side*(half+0.11), gw+0.18, 0.13, 0.08, C.woodD);
+  m.box(x+gxm, 0.92, side*(half+0.11), gw+0.18, 0.16, 0.08, C.woodD);
   // 二层（内收）
   m.box(x, H1 + H2/2, cz + side*0.35, W-0.15, H2, d-0.7, C.wallD, {j:0.04});
   // 一层腰线
@@ -730,6 +778,27 @@ const GA = { pos: gl.getAttribLocation(gProg, "aPos"), size: gl.getAttribLocatio
 const GU = {};
 ["uVP","uScale","uCol"].forEach(k => GU[k] = gl.getUniformLocation(gProg, k));
 
+/* ---- 天空渐变 ---- */
+const SVS = `#version 300 es
+in vec2 aP; out vec2 vUv;
+void main(){ vUv = aP * 0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+const SFS = `#version 300 es
+precision highp float;
+in vec2 vUv; uniform vec3 uTop, uBot;
+out vec4 o;
+void main(){
+  float t = pow(clamp(vUv.y, 0.0, 1.0), 0.85);
+  vec3 c = mix(uBot, uTop, t);
+  o = vec4(pow(max(c,0.0), vec3(1.0/2.2)), 1.0);
+}`;
+const sProg = program(SVS, SFS);
+const sBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]), gl.STATIC_DRAW);
+const sA = gl.getAttribLocation(sProg, "aP");
+const sU = { top: gl.getUniformLocation(sProg, "uTop"), bot: gl.getUniformLocation(sProg, "uBot") };
+gl.enableVertexAttribArray(sA);
+
 /* ---- 建场景 ---- */
 const scene = new Mesh();
 buildStreet(scene);
@@ -755,11 +824,14 @@ const glowBuf = { p: makeBuf(gl, glowPos), s: makeBuf(gl, glowSize) };
 const L = a => a.map(v => Math.pow(v, 2.2));
 const PRESETS = {
   day: { sun:[0.40,0.80,-0.44], sunCol:L([1.00,0.97,0.92]), sunI:1.10, sky:L([0.66,0.72,0.82]), gnd:L([0.44,0.40,0.34]),
-         fog:L([0.82,0.86,0.90]), fogD:0.0026, emis:0.0, glow:0.0 },
+         fog:L([0.82,0.86,0.90]), fogD:0.0026, emis:0.0, glow:0.0,
+         skyT:L([0.42,0.58,0.80]), skyB:L([0.88,0.90,0.92]) },
   dusk:{ sun:[0.58,0.26,-0.55], sunCol:L([1.00,0.74,0.50]), sunI:1.00, sky:L([0.60,0.54,0.54]), gnd:L([0.38,0.32,0.26]),
-         fog:L([0.82,0.72,0.64]), fogD:0.0032, emis:0.6, glow:0.6 },
+         fog:L([0.82,0.72,0.64]), fogD:0.0032, emis:0.6, glow:0.6,
+         skyT:L([0.36,0.30,0.42]), skyB:L([0.94,0.74,0.52]) },
   night:{sun:[0.25,0.62,0.32], sunCol:L([0.40,0.48,0.68]), sunI:0.45, sky:L([0.20,0.24,0.36]), gnd:L([0.13,0.13,0.16]),
-         fog:L([0.13,0.15,0.24]), fogD:0.0055, emis:1.6, glow:1.0 }
+         fog:L([0.13,0.15,0.24]), fogD:0.0055, emis:1.6, glow:1.0,
+         skyT:L([0.03,0.05,0.11]), skyB:L([0.15,0.19,0.28]) }
 };
 let preset = "dusk";
 const cur = JSON.parse(JSON.stringify(PRESETS.dusk));
@@ -776,6 +848,11 @@ if(params.get("yaw")) player.yaw = parseFloat(params.get("yaw"));
 if(params.get("pitch")) player.pitch = parseFloat(params.get("pitch"));
 if(params.get("t")) preset = params.get("t");
 if(params.get("auto")) { started = true; document.getElementById("start").style.display = "none"; }
+/* 带参数直达时立刻对齐到目标时段，避免淡入过程被截到中间态 */
+if(params.get("t") && PRESETS[preset]){
+  const P0 = PRESETS[preset];
+  for(const k in P0) cur[k] = Array.isArray(P0[k]) ? P0[k].slice() : P0[k];
+}
 
 document.getElementById("enter").onclick = () => {
   started = true;
@@ -900,6 +977,10 @@ function buildDynamic(){
   };
   for(const n of NPC){
     const walking = !(n.kind === 1 || n.kind === 3) && n.wait <= 0;
+    // 落地阴影
+    const r0 = 0.30 * n.sc, r1 = 0.21 * n.sc;
+    proxy.quad([n.x-r0, 0.018, n.z-r1], [n.x+r0, 0.018, n.z-r1],
+               [n.x+r0, 0.018, n.z+r1], [n.x-r0, 0.018, n.z+r1], [lin(48),lin(42),lin(35)]);
     pushPerson(proxy, n.x, n.z, n.yaw, walking ? n.t : 0, walking, n.sc, n.pal, n.kind);
   }
   // 幌子（随风摆动）
@@ -981,6 +1062,19 @@ function render(){
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
+
+  // 天空渐变（铺满背景，不参与深度）
+  gl.depthMask(false);
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(sProg);
+  gl.uniform3f(sU.top, cur.skyT[0], cur.skyT[1], cur.skyT[2]);
+  gl.uniform3f(sU.bot, cur.skyB[0], cur.skyB[1], cur.skyB[2]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
+  gl.enableVertexAttribArray(sA);
+  gl.vertexAttribPointer(sA, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthMask(true);
 
   gl.useProgram(prog);
   gl.uniformMatrix4fv(U.uVP, false, vp);
