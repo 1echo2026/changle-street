@@ -1,0 +1,1041 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>永宁坊 · 长乐街 — 可交互漫游</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0b0d10;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  canvas{display:block;width:100%;height:100%}
+  #hud{position:fixed;left:18px;top:16px;color:#f3ead9;font-size:13px;line-height:1.75;
+       text-shadow:0 1px 3px rgba(0,0,0,.8);pointer-events:none;z-index:5}
+  #hud b{font-weight:600;letter-spacing:.12em}
+  #times{position:fixed;right:18px;top:16px;display:flex;gap:8px;z-index:6}
+  #times button{background:rgba(20,16,12,.62);border:1px solid rgba(226,206,168,.35);color:#efe4cf;
+       padding:7px 14px;border-radius:2px;font-size:12.5px;letter-spacing:.08em;cursor:pointer;transition:.2s}
+  #times button:hover{background:rgba(58,42,26,.85)}
+  #times button.on{background:#8a2f26;border-color:#c8755c;color:#ffe9d0}
+  #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;
+       background:rgba(255,240,220,.55);z-index:5;opacity:0;transition:opacity .2s;pointer-events:none}
+  body.locked #cross{opacity:1}
+  #tip{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);color:#efe4cf;font-size:13px;
+       background:rgba(16,13,10,.55);padding:8px 16px;border-radius:2px;border:1px solid rgba(226,206,168,.22);
+       z-index:5;opacity:0;transition:opacity .25s;pointer-events:none}
+  #tip.on{opacity:1}
+  #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;
+       background:radial-gradient(circle at 50% 42%,#2a2018 0%,#0b0d10 78%);color:#efe4cf;text-align:center}
+  #start h1{font-size:34px;letter-spacing:.42em;font-weight:500;margin-bottom:10px;text-indent:.42em}
+  #start .sub{font-size:13px;letter-spacing:.3em;color:#a8967e;margin-bottom:38px}
+  #start .keys{font-size:13px;line-height:2.1;color:#c9bda8;margin-bottom:34px}
+  #start .keys span{display:inline-block;min-width:74px;color:#e8d9c0;border:1px solid rgba(226,206,168,.28);
+       padding:1px 8px;margin-right:10px;border-radius:2px;font-size:12px}
+  #enter{background:transparent;border:1px solid #b8875f;color:#f2e3c9;padding:13px 46px;font-size:14px;
+       letter-spacing:.3em;cursor:pointer;transition:.25s;text-indent:.3em}
+  #enter:hover{background:#8a2f26;border-color:#c8755c}
+  #stat{position:fixed;right:18px;bottom:16px;color:#9d8f79;font-size:12px;z-index:5;text-align:right;line-height:1.8}
+  #talk{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);max-width:520px;color:#2a1f16;
+       background:rgba(246,238,224,.95);padding:12px 18px;border-radius:3px;font-size:13.5px;line-height:1.7;
+       z-index:7;opacity:0;transition:opacity .2s;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  #talk.on{opacity:1}
+  #talk em{font-style:normal;color:#8a2f26;font-weight:600;display:block;font-size:12px;letter-spacing:.1em;margin-bottom:3px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>永宁坊 · 长乐街</b><br><span id="pos">街口</span></div>
+<div id="times">
+  <button data-t="day">白昼</button>
+  <button data-t="dusk" class="on">黄昏</button>
+  <button data-t="night">深夜</button>
+</div>
+<div id="cross"></div>
+<div id="tip">按 E 交谈</div>
+<div id="talk"><em id="talkName"></em><span id="talkText"></span></div>
+<div id="stat"></div><div id="dbg" style="position:fixed;left:18px;bottom:16px;color:#ff9c8a;font-size:12px;z-index:20;max-width:70%;white-space:pre-wrap"></div>
+<div id="start">
+  <h1>长乐街</h1>
+  <div class="sub">永 宁 坊 · 一 百 九 十 米</div>
+  <div class="keys">
+    <div><span>W A S D</span>行走　<span>Shift</span>疾行</div>
+    <div><span>鼠标</span>转头　<span>E</span>与人交谈　<span>1 2 3</span>换时段</div>
+    <div><span>Esc</span>释放鼠标</div>
+  </div>
+  <button id="enter">进 入 街 市</button>
+</div>
+
+<script>
+"use strict";
+window.__err = "";
+window.onerror = function(m, s, l, c, e){ window.__err += m + " @" + l + ":" + c + " | "; var d=document.getElementById("dbg"); if(d) d.textContent = "ERR: " + window.__err; };
+/* ============ 基础：数学 ============ */
+const M4 = {
+  id: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a, b) {
+    const o = new Float32Array(16);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      let s = 0;
+      for (let k = 0; k < 4; k++) s += a[k*4+j] * b[i*4+k];
+      o[i*4+j] = s;
+    }
+    return o;
+  },
+  persp(fovy, asp, n, f) {
+    const t = 1 / Math.tan(fovy/2), o = new Float32Array(16);
+    o[0]=t/asp; o[5]=t; o[10]=(f+n)/(n-f); o[11]=-1; o[14]=2*f*n/(n-f);
+    return o;
+  },
+  lookAt(e, c, u) {
+    let z=[e[0]-c[0],e[1]-c[1],e[2]-c[2]];
+    let l=Math.hypot(...z); z=[z[0]/l,z[1]/l,z[2]/l];
+    let x=[u[1]*z[2]-u[2]*z[1], u[2]*z[0]-u[0]*z[2], u[0]*z[1]-u[1]*z[0]];
+    l=Math.hypot(...x)||1; x=[x[0]/l,x[1]/l,x[2]/l];
+    const y=[z[1]*x[2]-z[2]*x[1], z[2]*x[0]-z[0]*x[2], z[0]*x[1]-z[1]*x[0]];
+    return new Float32Array([
+      x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+      -(x[0]*e[0]+x[1]*e[1]+x[2]*e[2]),
+      -(y[0]*e[0]+y[1]*e[1]+y[2]*e[2]),
+      -(z[0]*e[0]+z[1]*e[1]+z[2]*e[2]), 1]);
+  }
+};
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0;
+  let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(20261210);
+const lin = v => Math.pow(v / 255, 2.2);
+
+/* 配色 */
+const C = {
+  tile:   lin(107), tile2: lin(94), wall: [lin(240),lin(234),lin(220)], wallD:[lin(224),lin(216),lin(200)],
+  wood:   [lin(126),lin(80),lin(44)], woodD:[lin(92),lin(57),lin(32)],
+  red:    [lin(158),lin(50),lin(40)], redD:[lin(120),lin(34),lin(28)],
+  stone:  lin(154), stoneD: lin(132), brick: [lin(138),lin(135),lin(128)],
+  ground: [lin(140),lin(134),lin(122)], gold: [lin(196),lin(150),lin(72)],
+  lan:    [lin(214),lin(58),lin(42)], leaf: [lin(84),lin(116),lin(58)], trunk:[lin(78),lin(58),lin(42)]
+};
+const col = (c, j = 0) => { if (typeof c === "number") c = [c, c, c];
+  const k = 1 + (R() - 0.5) * j; return [c[0]*k, c[1]*k, c[2]*k]; };
+
+/* ============ 几何构建 ============ */
+class Mesh {
+  constructor(){ this.p=[]; this.n=[]; this.c=[]; }
+  tri(a,b,c,cc,emis){
+    const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2];
+    const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+    let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+    const l=Math.hypot(nx,ny,nz)||1; nx/=l; ny/=l; nz/=l;
+    for (const q of [a,b,c]) { this.p.push(q[0],q[1],q[2]); this.n.push(nx,ny,nz); this.c.push(cc[0],cc[1],cc[2],emis||0); }
+  }
+  quad(a,b,c,d,cc,emis){ this.tri(a,b,c,cc,emis); this.tri(a,c,d,cc,emis); }
+  /* 盒子：中心 + 尺寸，可绕 Y 轴旋转 */
+  box(cx,cy,cz,w,h,d,cc,opt={}){
+    const ry=opt.ry||0, emis=opt.emis||0, j=opt.j||0;
+    const co=Math.cos(ry), si=Math.sin(ry);
+    const X=w/2, Y=h/2, Z=d/2;
+    const P=(x,y,z)=>[cx+x*co+z*si, cy+y, cz-x*si+z*co];
+    const c1=col(cc,j), c2=col(cc,j*0.5);
+    const a0=P(-X,-Y, Z), b0=P( X,-Y, Z), c0=P( X, Y, Z), d0=P(-X, Y, Z);
+    const a1=P(-X,-Y,-Z), b1=P( X,-Y,-Z), c1v=P( X, Y,-Z), d1=P(-X, Y,-Z);
+    this.quad(a0,b0,c0,d0,c1,emis);   // front (+Z)
+    this.quad(b1,a1,d1,c1v,c2,emis);  // back
+    this.quad(b0,b1,c1v,c0,c2,emis);  // right
+    this.quad(a1,a0,d0,d1,c2,emis);   // left
+    this.quad(d0,c0,c1v,d1,c1,emis);  // top
+    this.quad(a1,b1,b0,a0,c2,emis);   // bottom
+  }
+  /* 硬山坡屋顶：ridge 沿 X */
+  roof(cx,baseY,cz,w,d,rise,cc,opt={}){
+    const ov=opt.ov??0.75, emis=opt.emis||0;
+    const X=w/2+ov, Z=d/2+ov, Z2=d/2*0.35;
+    const rY=baseY+rise;
+    const c1=col(cc,opt.j||0.06), c2=col(cc,opt.j||0.04);
+    const a=[cx-X,baseY,cz+Z], b=[cx+X,baseY,cz+Z];
+    const c=[cx+X,rY,cz+Z2], e=[cx-X,rY,cz+Z2];
+    const a2=[cx-X,baseY,cz-Z], b2=[cx+X,baseY,cz-Z];
+    const c2p=[cx+X,rY,cz-Z2], e2=[cx-X,rY,cz-Z2];
+    this.quad(a,b,c,e,c1,emis);      // 前坡
+    this.quad(b2,a2,e2,c2p,c2,emis);// 后坡
+    this.quad(b,b2,c2p,c,c2,emis);   // 右山墙
+    this.quad(a2,a,e,e2,c2,emis);    // 左山墙
+    // 檐口厚度
+    this.box(cx,baseY-0.05,cz+Z-0.1,w+ov*2,0.14,0.36,col([lin(112),lin(78),lin(48)]),{emis});
+    this.box(cx,baseY-0.05,cz-Z+0.1,w+ov*2,0.14,0.36,col([lin(112),lin(78),lin(48)]),{emis});
+    // 瓦垄（前后坡各三道）
+    const ridgeZ = Z2, eaveZ = Z;
+    for(let k=1;k<=3;k++){
+      const t2 = k/4;
+      for(const sgn of [1,-1]){
+        const zz = cz + sgn*(eaveZ + (ridgeZ-eaveZ)*t2);
+        const yy = baseY + (rY-baseY)*t2 + 0.03;
+        this.box(cx, yy, zz, w+ov*2-0.15, 0.07, 0.16, col([lin(74),lin(80),lin(82)]),{emis});
+      }
+    }
+    // 正脊
+    this.box(cx,rY+0.06,cz,w+ov*1.6,0.22,0.42,col([lin(80),lin(86),lin(88)]),{emis});
+  }
+  /* 攒尖/四坡顶 */
+  pyramid(cx,baseY,cz,w,d,rise,cc,opt={}){
+    const ov=opt.ov??0.8, emis=opt.emis||0;
+    const X=w/2+ov, Z=d/2+ov, apex=[cx,baseY+rise,cz];
+    const p=[[cx-X,baseY,cz+Z],[cx+X,baseY,cz+Z],[cx+X,baseY,cz-Z],[cx-X,baseY,cz-Z]];
+    for(let i=0;i<4;i++){ this.tri(p[i],p[(i+1)%4],apex,col(cc,0.07),emis); }
+    this.box(cx,baseY-0.08,cz,w+ov*2,0.15,0.2,col(cc,0.12),{emis});
+    this.box(cx,apex[1]+0.1,cz,0.3,0.3,0.3,col(C.gold),{emis:emis*2});
+  }
+  cyl(cx,cy,cz,r,h,cc,seg=8,emis=0){
+    const c1=col(cc,0.05);
+    for(let i=0;i<seg;i++){
+      const a0=i/seg*Math.PI*2, a1=(i+1)/seg*Math.PI*2;
+      const p0=[cx+Math.cos(a0)*r,cy,cz+Math.sin(a0)*r];
+      const p1=[cx+Math.cos(a1)*r,cy,cz+Math.sin(a1)*r];
+      const p2=[cx+Math.cos(a1)*r,cy+h,cz+Math.sin(a1)*r];
+      const p3=[cx+Math.cos(a0)*r,cy+h,cz+Math.sin(a0)*r];
+      this.quad(p0,p1,p2,p3,c1,emis);
+    }
+  }
+  build(gl){
+    const p=new Float32Array(this.p), n=new Float32Array(this.n), c=new Float32Array(this.c);
+    return {vbo:makeBuf(gl,p), nbo:makeBuf(gl,n), cbo:makeBuf(gl,c), count:p.length/3};
+  }
+}
+function makeBuf(gl,arr){ const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b);
+  gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW); return b; }
+
+/* ============ 场景参数 ============ */
+const S = {
+  x0: 0, x1: 205, half: 6.4, pitch: 8.2,
+  alleyN: [34, 96, 158], alleyS: [65, 127, 189],
+  alleyW: 2.4, alleyDeep: 22
+};
+const AABB = [];       // 碰撞体 {x0,x1,z0,z1}
+const LANTERNS = [];   // 光源位置
+const NPC = [];
+const BANNERS = [];
+const solid = (x0,x1,z0,z1) => AABB.push({x0,x1,z0,z1});
+
+/* ============ 静态场景 ============ */
+function buildStreet(m){
+  /* 地面石板 */
+  for(let x=-8;x<S.x1+16;x+=1.28){
+    for(let z=-7.4;z<7.4;z+=1.28){
+      const g=col(C.ground,0.34);
+      m.quad([x,0,z],[x,0,z+1.24],[x+1.24,0,z+1.24],[x+1.24,0,z],g);
+    }
+  }
+  /* 城外土地 */
+  m.quad([-60,-0.06,-160],[280,-0.06,-160],[280,-0.06,160],[-60,-0.06,160],[lin(112),lin(104),lin(90)]);
+  /* 街沿石 */
+  for(const z of [-6.55, 6.55]){
+    m.box((S.x0+S.x1)/2, 0.055, z, S.x1-S.x0+20, 0.11, 0.55, [lin(168),lin(162),lin(150)], {j:0.05});
+  }
+
+  /* ---- 商铺 ---- */
+  const slotN=[], slotS=[];
+  for(let i=0;i<25;i++){
+    const x = 5.6 + i*S.pitch;
+    if(x>196) break;
+    const nearA = (list)=>list.some(a=>Math.abs(x-a)<7.2);
+    if(!nearA(S.alleyN) && x>10.5) slotN.push(x);
+    if(!nearA(S.alleyS) && x>10.5) slotS.push(x);
+  }
+  for(const x of slotN) shop(m, x, -1, (R()*4)|0);
+  for(const x of slotS) shop(m, x,  1, (R()*4)|0);
+
+  /* ---- 支巷 ---- */
+  const alley = (x, dir) => {
+    const zEnd = dir * (S.half + S.alleyDeep);
+    const zc = dir * (S.half + S.alleyDeep/2);
+    for(const s of [-1,1]){
+      const wx = x + s*(S.alleyW+0.28);
+      m.box(wx, 1.32, zc, 0.5, 2.65, S.alleyDeep, C.brick, {j:0.14});
+      m.box(wx, 2.68, zc, 0.72, 0.18, S.alleyDeep, col([lin(96),lin(101),lin(102)]), {j:0.1});
+      solid(wx-0.3, wx+0.3, Math.min(dir*S.half, zEnd), Math.max(dir*S.half, zEnd));
+    }
+    /* 巷地 */
+    m.quad([x-S.alleyW-0.6,0.005,zEnd],[x+S.alleyW+0.6,0.005,zEnd],
+           [x+S.alleyW+0.6,0.005,dir*S.half],[x-S.alleyW-0.6,0.005,dir*S.half],col(C.ground,0.1));
+    /* 巷尾影壁 */
+    m.box(x, 1.55, zEnd+dir*0.4, S.alleyW*2+1.4, 3.1, 0.45, [lin(120),lin(118),lin(112)], {j:0.08});
+    m.box(x, 1.7, zEnd+dir*0.62, S.alleyW*2-0.6, 2.2, 0.1, [lin(232),lin(226),lin(212)], {j:0.03});
+    m.box(x, 3.22, zEnd+dir*0.45, S.alleyW*2+1.8, 0.26, 0.9, col([lin(90),lin(96),lin(97)]), {j:0.1});
+    solid(x-S.alleyW-1.1, x+S.alleyW+1.1, zEnd+dir*0.15, zEnd+dir*0.7);
+    /* 巷内挂灯 */
+    for(let k=1;k<=3;k++){
+      m.box(x, 3.55, dir*(S.half+k*5.6), S.alleyW*2, 0.1, 0.1, C.woodD);
+      lantern(m, x, 3.28, dir*(S.half+k*5.6), 0.26);
+    }
+  };
+  S.alleyN.forEach(x=>alley(x,-1));
+  S.alleyS.forEach(x=>alley(x, 1));
+
+  /* ---- 牌坊 x≈2 ---- */
+  westGate(m, -4.5);
+  paifang(m, 3.0);
+
+  /* ---- 连升阁 x≈199 ---- */
+  liansheng(m, 199.5);
+
+  /* ---- 钟楼 ---- */
+  bellTower(m, 86, -45);
+
+  /* ---- 望江楼 ---- */
+  pagoda(m, 12, -37);
+
+  /* ---- 摊位 / 树 / 灯笼 / 幌子 ---- */
+  for(let i=0;i<17;i++){
+    const x = 14 + i*10.4 + (R()-0.5)*2.4;
+    const z = (i%2 ? 1 : -1) * (4.9 + R()*0.3);
+    stall(m, x, z, (i%2 ? -1 : 1));
+  }
+  for(let i=0;i<8;i++){
+    const x = 20 + i*22 + (R()-0.5)*4;
+    const z = (i%2 ? -1 : 1) * 5.55;
+    tree(m, x, z, 0.85 + R()*0.4);
+  }
+  for(let x=8;x<S.x1-4;x+=6.2){
+    for(const s of [-1,1]){
+      const z = s*6.15, px = x + (s>0?3.1:0);
+      pole(m, px, z, s, 4.05);
+      lantern(m, px - s*0.62, 3.60, z + s*0.02, 0.31);
+      if(R()>0.62) lantern(m, px - s*0.62, 2.86, z + s*0.02, 0.24);
+    }
+  }
+  for(let i=0;i<22;i++){
+    const x = 12 + i*8.6;
+    const s = i%2 ? 1 : -1;
+    banner(m, x, 4.05, s*6.24, C.woodD);
+  }
+
+  /* ---- 外围民居 ---- */
+  for(let i=0;i<34;i++){
+    const x = -4 + i*6.4 + (R()-0.5)*1.2;
+    house(m, x, -1*(42 + R()*18), 6.0+R()*2.2);
+    house(m, x,  (42 + R()*18), 6.0+R()*2.2);
+  }
+  for(let i=0;i<12;i++){
+    house(m, -14 - R()*6, -30+i*5.6, 6.5);
+    house(m, S.x1+12+R()*6, -30+i*5.6, 6.5);
+  }
+}
+
+/* 单间商铺 */
+function shop(m, x, side, variant){
+  const half = S.half;          // 街沿
+  const d = 6.0;
+  const cz = side * (half + d/2);
+  const W = 8.05, H1 = 3.5, H2 = 2.7;
+  const ry = side > 0 ? Math.PI : 0;
+
+  // 一层墙体
+  m.box(x, H1/2, cz, W, H1, d, C.wall, {j:0.05});
+  // 二层（内收）
+  m.box(x, H1 + H2/2, cz + side*0.35, W-0.15, H2, d-0.7, C.wallD, {j:0.04});
+  // 一层腰线
+  m.box(x, H1-0.02, side*(half+0.03), W, 0.20, 0.14, C.woodD);
+  // 二层回廊栏板
+  m.box(x, H1+0.32, side*(half+0.30), W-0.4, 0.62, 0.12, C.red, {j:0.06});
+  // 檐下横枋
+  m.box(x, H1+H2-0.12, side*(half+0.12), W-0.1, 0.22, 0.34, C.wood, {j:0.05});
+  // 木柱
+  for(const dx of [-W/2+0.34, -W/6, W/6, W/2-0.34]){
+    m.box(x+dx, H1/2, side*(half+0.16), 0.26, H1, 0.26, C.woodD, {emis:0});
+  }
+  // 二层窗棂
+  for(const dx of [-W/4, 0, W/4]){
+    m.box(x+dx, H1+1.45, side*(half-0.42), 1.55, 1.30, 0.10, [lin(224),lin(208),lin(172)]);
+    m.box(x+dx, H1+1.45, side*(half-0.50), 1.70, 0.10, 0.10, C.woodD);
+    m.box(x+dx, H1+1.45, side*(half-0.50), 0.09, 1.36, 0.10, C.woodD);
+    m.box(x+dx, H1+2.14, side*(half-0.50), 1.74, 0.12, 0.12, C.woodD);
+  }
+  // 门面：朱红或木
+  const doorCol = variant%2 ? C.red : C.woodD;
+  m.box(x-0.9, 1.35, side*(half+0.06), 2.3, 2.7, 0.09, doorCol);
+  m.box(x-0.9, 2.78, side*(half+0.06), 2.7, 0.26, 0.12, C.redD);
+  // 橱窗 / 柜台
+  m.box(x+2.0, 0.55, side*(half+0.22), 2.4, 1.1, 0.5, C.wood, {j:0.06});
+  m.box(x+2.0, 1.5, side*(half+0.02), 2.2, 1.5, 0.07, [lin(58),lin(46),lin(36)]);
+  // 招牌
+  m.box(x+2.0, 3.0, side*(half-0.05), 2.4, 0.62, 0.12, variant%3 ? C.woodD : C.redD);
+  if(variant%3===0) m.box(x+2.0, 3.0, side*(half-0.12), 2.1, 0.4, 0.05, [lin(230),lin(214),lin(182)]);
+  // 屋顶
+  m.roof(x, H1+H2, cz, W-0.1, d-0.4, 2.05, col([lin(105),lin(112),lin(114)]), {j:0.05});
+  // 门口灯笼
+  lantern(m, x-2.6, 3.10, side*(half+0.34), 0.24);
+  // 台阶
+  m.box(x, 0.09, side*(half-0.1), W-1.0, 0.18, 0.6, [lin(160),lin(154),lin(142)]);
+  solid(x-W/2, x+W/2, side>0 ? half-0.4 : -half-d-0.4, side>0 ? half+d+0.4 : -half+0.4);
+}
+
+function house(m, x, z, w){
+  const d = w*0.86, h = 3.0 + R()*1.6;
+  m.box(x, h/2, z, w, h, d, [lin(226),lin(219),lin(204)], {j:0.05});
+  m.pyramid(x, h, z, w, d, w*0.36, col([lin(106),lin(112),lin(114)]), {j:0.06});
+  if(R()>0.5) m.box(x, h+0.05, z+d/2+0.06, 1.2, 2.1, 0.1, C.woodD);
+}
+
+function paifang(m, x){
+  const cols = [-6.1,-2.2,2.2,6.1];
+  for(const z of cols){
+    m.box(x, 2.55, z, 0.44, 5.1, 0.44, C.red, {j:0.05});
+    m.box(x, 0.22, z, 0.92, 0.44, 0.92, [lin(152),lin(148),lin(138)]);
+    m.box(x, 0.5, z, 0.62, 0.14, 0.62, [lin(120),lin(116),lin(108)]);
+  }
+  // 大小额枋
+  m.box(x, 4.42, 0, 0.50, 0.52, 13.6, C.woodD);
+  m.box(x, 3.62, 0, 0.44, 0.30, 13.0, C.woodD);
+  // 斗拱
+  for(let z=-6.0; z<=6.0; z+=0.62){
+    m.box(x, 4.80, z, 0.70, 0.24, 0.20, C.wood);
+    m.box(x, 5.00, z, 0.90, 0.16, 0.16, C.wood);
+  }
+  // 明间匾额
+  m.box(x, 5.46, 0, 0.20, 1.06, 3.0, [lin(34),lin(28),lin(22)]);
+  m.box(x-0.11, 5.46, 0, 0.05, 0.88, 2.7, [lin(196),lin(166),lin(104)]);
+  // 明间大屋顶
+  m.pyramid(x, 5.98, 0, 2.6, 6.4, 1.05, col([lin(96),lin(104),lin(106)]), {ov:0.55,j:0.05});
+  // 次间小屋顶
+  for(const s of [-1,1]){
+    m.pyramid(x, 4.62, s*4.15, 2.2, 3.3, 0.72, col([lin(100),lin(108),lin(110)]), {ov:0.45,j:0.05});
+  }
+  for(const z of [-1.6,1.6]) lantern(m, x, 4.02, z, 0.26);
+  solid(x-0.4, x+0.4, -6.4, -5.8); solid(x-0.4, x+0.4, 5.8, 6.4);
+  solid(x-0.4, x+0.4, -2.5, -1.9); solid(x-0.4, x+0.4, 1.9, 2.5);
+}
+
+/* 西端城墙封口 */
+function westGate(m, x){
+  m.box(x, 3.6, 0, 2.4, 7.2, 34, [lin(158),lin(154),lin(144)], {j:0.06});
+  for(let z=-16; z<=16; z+=2.0){
+    m.box(x, 7.42, z, 2.5, 0.9, 1.1, [lin(138),lin(130),lin(116)]);
+  }
+  m.box(x, 2.0, 0, 2.35, 4.0, 6.2, [lin(96),lin(86),lin(72)]);
+  m.box(x, 4.1, 0, 2.5, 0.3, 6.6, [lin(122),lin(112),lin(98)]);
+  solid(x-1.2, x+1.2, -17, 17);
+}
+
+/* 连升阁：城台式楼阁，中开券门可穿行 */
+function liansheng(m, x){
+  const zH = 5.6, hP = 6.2, archW = 2.9, archTop = 5.4;
+  // 两侧墩台
+  for(const s of [-1,1]){
+    const z0 = s>0 ? archW : -(zH);
+    const z1 = s>0 ? zH : -archW;
+    const cz = (z0+z1)/2, dz = Math.abs(z1-z0);
+    m.box(x, hP/2, cz, 11.0, hP, dz, [lin(148),lin(142),lin(130)], {j:0.05});
+    solid(x-5.5, x+5.5, Math.min(z0,z1), Math.max(z0,z1));
+  }
+  // 券顶（分段落近似圆弧）
+  const seg = 14;
+  for(let i=0;i<seg;i++){
+    const a = Math.PI * i / seg, a2 = Math.PI*(i+1)/seg;
+    const z0 = -Math.cos(a)*archW, z1 = -Math.cos(a2)*archW;
+    const y0 = archW*Math.sin(a)*0.42, y1 = archW*Math.sin(a2)*0.42;
+    const cy = archTop + (y0+y1)/2;
+    const hh = Math.abs(y1-y0)+0.5;
+    m.box(x, cy, (z0+z1)/2, 11.0, hh, Math.abs(z1-z0)+0.05, [lin(148),lin(142),lin(130)], {j:0.04});
+  }
+  m.box(x, hP+0.5, 0, 11.0, 1.0, zH*2, [lin(148),lin(142),lin(130)], {j:0.04});
+  // 台座压顶
+  m.box(x, hP+1.1, 0, 11.6, 0.35, zH*2+0.7, [lin(126),lin(120),lin(110)]);
+  // 三层楼身
+  const tiers = [
+    {y:hP+1.3, w:9.2, d:9.6, h:3.6},
+    {y:hP+4.9, w:8.4, d:8.8, h:3.0},
+    {y:hP+7.9, w:7.4, d:7.8, h:2.6}
+  ];
+  for(const t of tiers){
+    m.box(x, t.y+t.h/2, 0, t.w, t.h, t.d, [lin(178),lin(120),lin(96)], {j:0.04});
+    // 朱红柱
+    for(const dz of [-t.d/2+0.4, 0, t.d/2-0.4]) for(const dx of [-t.w/2+0.4, t.w/2-0.4])
+      m.box(x+dx, t.y+t.h/2, dz, 0.3, t.h, 0.3, C.red);
+    // 格扇
+    for(let k=-1;k<=1;k++) m.box(x+k*2.4, t.y+t.h/2, t.d/2+0.02, 1.9, t.h*0.72, 0.08, C.woodD);
+    // 栏杆
+    m.box(x, t.y+0.3, t.d/2+0.35, t.w-0.4, 0.55, 0.1, C.red);
+    // 檐
+    m.roof(x, t.y+t.h, 0, t.w, t.d, 1.35, col([lin(96),lin(104),lin(107)]), {ov:1.0,j:0.05});
+  }
+  // 顶部攒尖
+  m.pyramid(x, hP+10.5, 0, 6.0, 6.4, 3.4, col([lin(92),lin(100),lin(103)]), {ov:1.1});
+  for(const z of [-4.2,-2.6,2.6,4.2]) lantern(m, x-5.7, 7.5, z, 0.28);
+  for(const z of [-2.2,2.2]) lantern(m, x, 6.0, z, 0.24);
+}
+
+function bellTower(m, x, z){
+  m.box(x, 3.0, z, 9.0, 6.0, 9.0, [lin(146),lin(140),lin(129)], {j:0.05});
+  m.box(x, 6.15, z, 9.6, 0.3, 9.6, [lin(126),lin(120),lin(110)]);
+  m.box(x, 8.0, z, 6.6, 3.7, 6.6, [lin(172),lin(114),lin(92)], {j:0.05});
+  for(const dx of [-3.0,3.0]) for(const dz of [-3.0,3.0])
+    m.box(x+dx, 8.0, z+dz, 0.32, 3.7, 0.32, C.red);
+  m.box(x, 8.9, z-3.32, 5.4, 1.6, 0.1, [lin(24),lin(20),lin(18)]);
+  m.pyramid(x, 9.85, z, 6.6, 6.6, 4.2, col([lin(98),lin(106),lin(108)]), {ov:1.2});
+  // 铜钟
+  m.cyl(x, 7.4, z, 0.9, 1.5, [lin(120),lin(104),lin(72)], 10);
+  solid(x-4.6, x+4.6, z-4.6, z+4.6);
+}
+
+function pagoda(m, x, z){
+  let y = 0;
+  const w0 = 9.0;
+  m.box(x, 0.6, z, w0+2.4, 1.2, w0+2.4, [lin(150),lin(144),lin(132)]);
+  for(let i=0;i<5;i++){
+    const w = w0 - i*1.25, h = 3.0 - i*0.22;
+    m.box(x, y+1.2+h/2, z, w, h, w, [lin(196),lin(160),lin(132)], {j:0.05});
+    for(const dz of [-w/2+0.35, w/2-0.35]) for(const dx of [-w/2+0.35, w/2-0.35])
+      m.box(x+dx, y+1.2+h/2, z+dz, 0.26, h, 0.26, C.red);
+    m.box(x, y+1.2+h*0.62, z+w/2+0.03, w*0.5, h*0.42, 0.07, C.woodD);
+    m.pyramid(x, y+1.2+h, z, w, w, 1.5+i*0.12, col([lin(94),lin(102),lin(105)]), {ov:1.15,j:0.05});
+    y += h + 0.35;
+    if(i<4) m.box(x, y+0.05, z, w-0.6, 0.18, w-0.6, C.woodD);
+  }
+  m.cyl(x, y+1.2, z, 0.09, 2.4, C.gold, 6);
+  solid(x-w0/2-1.2, x+w0/2+1.2, z-w0/2-1.2, z+w0/2+1.2);
+}
+
+function stall(m, x, z, side){
+  const W = 2.6, D = 1.7;
+  m.box(x, 0.42, z, W, 0.84, D, C.wood, {j:0.05});
+  m.box(x, 0.86, z, W+0.12, 0.08, D+0.12, [lin(172),lin(140),lin(102)]);
+  for(const dx of [-W/2+0.1, W/2-0.1]) for(const dz of [-D/2+0.1, D/2-0.1])
+    m.box(x+dx, 1.35, z+dz, 0.09, 1.9, 0.09, C.woodD);
+  // 布篷
+  const c = [C.red, [lin(210),lin(178),lin(120)], [lin(96),lin(118),lin(130)], [lin(186),lin(150),lin(96)]][(Math.abs(x*7)|0)%4];
+  m.quad([x-W/2-0.3,2.25,z-side*D/2-0.4],[x+W/2+0.3,2.25,z-side*D/2-0.4],
+         [x+W/2+0.3,2.42,z+side*D/2],[x-W/2-0.3,2.42,z+side*D/2], col(c,0.05));
+  // 筐
+  for(let i=0;i<3;i++) m.cyl(x-0.8+i*0.8, 0.86, z+side*0.2, 0.26, 0.3, [lin(122),lin(94),lin(56)], 7);
+  solid(x-W/2-0.1, x+W/2+0.1, z-D/2-0.2, z+D/2+0.2);
+}
+
+function tree(m, x, z, sc){
+  m.cyl(x, 0, z, 0.19*sc, 2.6*sc, C.trunk, 6);
+  for(let i=0;i<11;i++){
+    const a = R()*Math.PI*2, r = R()*1.35*sc, hh = (2.6 + R()*1.7)*sc;
+    const s = (0.42 + R()*0.34)*sc;
+    m.box(x+Math.cos(a)*r, hh, z+Math.sin(a)*r, s, s*0.8, s, col(C.leaf,0.28), {ry:R()*3});
+  }
+  solid(x-0.3, x+0.3, z-0.3, z+0.3);
+}
+
+function pole(m, x, z, side, h){
+  m.cyl(x, 0, z, 0.06, h, C.woodD, 6);
+  m.box(x, h, z - side*0.34, 0.09, 0.09, 0.68, C.woodD);
+  m.box(x, 0.06, z, 0.34, 0.12, 0.34, [lin(150),lin(146),lin(136)]);
+}
+
+function lantern(m, x, y, z, r){
+  m.box(x, y+r*1.5, z, 0.03, r*0.7, 0.03, C.woodD);
+  m.cyl(x, y, z, r*0.16, r*0.1, C.gold, 6);
+  const seg = 12;
+  for(let i=0;i<seg;i++){
+    const a0=i/seg*Math.PI*2, a1=(i+1)/seg*Math.PI*2;
+    const y0=y-r*0.55, y1=y+r*0.55;
+    const p0=[x+Math.cos(a0)*r, y0, z+Math.sin(a0)*r];
+    const p1=[x+Math.cos(a1)*r, y0, z+Math.sin(a1)*r];
+    const p2=[x+Math.cos(a1)*r, y1, z+Math.sin(a1)*r];
+    const p3=[x+Math.cos(a0)*r, y1, z+Math.sin(a0)*r];
+    m.quad(p0,p1,p2,p3,col(C.lan,0.06),1.0);
+  }
+  m.cyl(x, y-r*0.10, z, r*0.90, r*0.06, col(C.gold,0.05), 12);
+  m.cyl(x, y-r*0.68, z, r*0.18, r*0.14, C.gold, 6);
+  m.box(x, y-r*0.95, z, 0.035, r*0.5, 0.035, [lin(190),lin(52),lin(40)],{emis:0.7});
+  LANTERNS.push([x, y, z, r]);
+}
+
+function banner(m, x, y, z, poleCol){
+  BANNERS.push({x, y, z});
+}
+
+/* ============ 人物 ============ */
+const SKIN = [lin(232),lin(198),lin(168)];
+function pushPerson(D, px, pz, yaw, t, walk, scale, palette, kind){
+  const co = Math.cos(yaw), si = Math.sin(yaw);
+  const P = (lx,ly,lz) => [px + lx*co + lz*si, ly, pz - lx*si + lz*co];
+  const boxR = (cx,cy,cz,w,h,d,cc,ry) => {
+    // 以人朝向为基准的盒子
+    const X=w/2,Y=h/2,Z=d/2;
+    const Q = (a,b,c2) => P(cx + a*Math.cos(ry||0) + c2*Math.sin(ry||0), cy + b, cz - a*Math.sin(ry||0) + c2*Math.cos(ry||0));
+    const a0=Q(-X,-Y,Z), b0=Q(X,-Y,Z), c0=Q(X,Y,Z), d0=Q(-X,Y,Z);
+    const a1=Q(-X,-Y,-Z), b1=Q(X,-Y,-Z), c1=Q(X,Y,-Z), d1=Q(-X,Y,-Z);
+    D.quad(a0,b0,c0,d0,cc); D.quad(b1,a1,d1,c1,cc);
+    D.quad(b0,b1,c1,c0,cc); D.quad(a1,a0,d0,d1,cc);
+    D.quad(d0,c0,c1,d1,cc); D.quad(a1,b1,b0,a0,cc);
+  };
+  const s = scale;
+  const sw = walk ? Math.sin(t*8.5)*0.42 : Math.sin(t*1.6)*0.05;
+  const cloth = palette[0], cloth2 = palette[1];
+  // 小腿（袍下露出）
+  boxR(-0.095*s, 0.22*s, 0, 0.135*s, 0.46*s, 0.16*s, cloth2, sw*1.1);
+  boxR( 0.095*s, 0.22*s, 0, 0.135*s, 0.46*s, 0.16*s, cloth2, -sw*1.1);
+  // 长袍
+  boxR(0, 0.78*s, 0, 0.50*s, 0.66*s, 0.31*s, cloth, sw*0.10);
+  // 上身
+  boxR(0, 1.26*s, 0, 0.44*s, 0.42*s, 0.27*s, cloth, 0);
+  // 交领 / 腰带
+  boxR(0, 1.06*s, 0.14*s, 0.46*s, 0.06*s, 0.05*s, cloth2, 0);
+  // 手臂（宽袖）
+  boxR(-0.28*s, 1.22*s, 0, 0.14*s, 0.46*s, 0.19*s, cloth, -sw*0.9);
+  boxR( 0.28*s, 1.22*s, 0, 0.14*s, 0.46*s, 0.19*s, cloth, sw*0.9);
+  // 头
+  boxR(0, 1.58*s, 0, 0.215*s, 0.22*s, 0.20*s, SKIN, 0);
+  // 发髻 / 头巾
+  boxR(0, 1.705*s, -0.008*s, 0.23*s, 0.09*s, 0.215*s, [lin(34),lin(29),lin(26)], 0);
+  if(kind===1 || kind===3) boxR(0, 1.755*s, 0, 0.10*s, 0.07*s, 0.10*s, [lin(34),lin(29),lin(26)], 0); // 髻
+  if(kind===2) boxR(0, 1.73*s, 0, 0.40*s, 0.05*s, 0.40*s, [lin(206),lin(188),lin(140)], 0); // 孩童草帽
+}
+
+const PALETTES = [
+  [[lin(92),lin(104),lin(126)],[lin(60),lin(64),lin(76)]],   // 青布
+  [[lin(198),lin(190),lin(174)],[lin(140),lin(132),lin(118)]],// 米白
+  [[lin(126),lin(76),lin(48)],[lin(88),lin(56),lin(36)]],     // 褐
+  [[lin(150),lin(52),lin(44)],[lin(104),lin(38),lin(34)]],    // 赭红
+  [[lin(118),lin(128),lin(102)],[lin(82),lin(90),lin(72)]],   // 青绿
+  [[lin(176),lin(150),lin(96)],[lin(126),lin(106),lin(68)]]   // 土黄
+];
+const TALK = [
+  "新到的雨前茶，客官进来坐坐？",
+  "这条街从东头走到西头，得小半炷香。",
+  "听说连升阁上能看见整条长乐街。",
+  "今儿的炊饼刚出炉，还热着呢。",
+  "钟楼那边的书场该开讲了。",
+  "这青石板是前年重铺的，走上去不滑。",
+  "北边巷子尽头有座影壁，据说压着风水。",
+  "傍晚灯笼一亮，这条街才真好看。",
+  "我在这儿摆了十几年摊了。",
+  "小哥面生，是头回来长乐街吧？"
+];
+
+function initNPC(){
+  NPC.length = 0;
+  const add = (x,z,kind) => {
+    NPC.push({
+      x, z, kind,
+      tx: x, tz: z,
+      yaw: R()*Math.PI*2,
+      speed: kind===2 ? 2.3+R()*0.9 : 0.95+R()*0.6,
+      wait: R()*4, t: R()*10,
+      pal: PALETTES[(R()*PALETTES.length)|0],
+      sc: kind===2 ? 0.66+R()*0.1 : 0.94+R()*0.14,
+      name: ["行人","摊主","孩童","说书人","店小二"][kind],
+      line: TALK[(R()*TALK.length)|0]
+    });
+  };
+  // 街上行人
+  for(let i=0;i<26;i++){
+    const x = 10 + R()*(S.x1-24);
+    const z = (R()-0.5)*9.0;
+    add(x, z, 0);
+  }
+  // 摊主
+  for(let i=0;i<8;i++){
+    const x = 14 + i*10.4;
+    add(x, (i%2?1:-1)*5.9, 1);
+  }
+  // 孩童
+  for(let i=0;i<6;i++) add(30+R()*140, (R()-0.5)*8, 2);
+  // 说书人 / 店小二
+  add(60, -3.6, 3); add(150, 3.2, 3);
+  for(let i=0;i<7;i++) add(20+i*26, (i%2?-1:1)*5.2, 4);
+}
+
+/* 可行走区域 */
+function walkable(x, z){
+  if(x < -1 || x > S.x1+2) return false;
+  if(Math.abs(z) < S.half - 0.35) return true;
+  // 支巷
+  for(const ax of S.alleyN) if(Math.abs(x-ax) < S.alleyW-0.5 && z < -S.half+0.5 && z > -S.half-S.alleyDeep+1.2) return true;
+  for(const ax of S.alleyS) if(Math.abs(x-ax) < S.alleyW-0.5 && z > S.half-0.5 && z < S.half+S.alleyDeep-1.2) return true;
+  // 券门
+  if(x > 192 && x < 207 && Math.abs(z) < 2.35) return true;
+  return false;
+}
+function blocked(x, z){
+  for(const a of AABB){
+    if(x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1) return true;
+  }
+  return false;
+}
+
+/* ============ GL 初始化 ============ */
+const canvas = document.getElementById("c");
+const gl = canvas.getContext("webgl2", {antialias:true, alpha:false});
+if(!gl){ document.getElementById("start").innerHTML = "<h1>需要 WebGL2</h1><div class='sub'>请用新版 Chrome / Edge / Safari 打开</div>"; throw 0; }
+
+function shader(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const VS = `#version 300 es
+in vec3 aPos; in vec3 aNrm; in vec4 aCol;
+uniform mat4 uVP;
+out vec3 vN; out vec4 vC; out vec3 vW;
+void main(){ vN=aNrm; vC=aCol; vW=aPos; gl_Position=uVP*vec4(aPos,1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec4 vC; in vec3 vW;
+uniform vec3 uSun, uSunCol, uSky, uGnd, uFogCol, uCam;
+uniform float uFog, uEmis;
+out vec4 outC;
+void main(){
+  vec3 n = normalize(vN);
+  vec3 vd = normalize(uCam - vW);
+  if(dot(n, vd) < 0.0) n = -n;
+  float d = max(dot(n, uSun), 0.0) * 0.85;
+  vec3 hemi = mix(uGnd, uSky, 0.5 + 0.5*n.y);
+  vec3 c = vC.rgb * (hemi + uSunCol * d) + vC.rgb * vC.a * uEmis;
+  float dist = length(vW - uCam);
+  float f = 1.0 - exp(-dist * uFog);
+  c = mix(c, uFogCol, clamp(f, 0.0, 1.0));
+  outC = vec4(pow(max(c, 0.0), vec3(1.0/2.2)), 1.0);
+}`;
+const prog = program(VS, FS);
+const A = {
+  pos: gl.getAttribLocation(prog, "aPos"),
+  nrm: gl.getAttribLocation(prog, "aNrm"),
+  col: gl.getAttribLocation(prog, "aCol")
+};
+const U = {};
+["uVP","uSun","uSunCol","uSky","uGnd","uFogCol","uCam","uFog","uEmis"]
+  .forEach(k => U[k] = gl.getUniformLocation(prog, k));
+
+/* 灯笼光晕点精灵 */
+const GS = `#version 300 es
+in vec3 aPos; in vec2 aSize;
+uniform mat4 uVP; uniform float uScale;
+out float vA;
+void main(){ gl_Position = uVP * vec4(aPos,1.0);
+  gl_PointSize = clamp(aSize.x * uScale / max(gl_Position.w,0.1), 2.0, 260.0); vA = aSize.y; }`;
+const GF = `#version 300 es
+precision highp float;
+in float vA; uniform vec3 uCol; out vec4 o;
+void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d)*2.0;
+  float a = smoothstep(1.0, 0.0, r); a = pow(a, 2.2) * vA;
+  o = vec4(uCol * a, a); }`;
+const gProg = program(GS, GF);
+const GA = { pos: gl.getAttribLocation(gProg, "aPos"), size: gl.getAttribLocation(gProg, "aSize") };
+const GU = {};
+["uVP","uScale","uCol"].forEach(k => GU[k] = gl.getUniformLocation(gProg, k));
+
+/* ---- 建场景 ---- */
+const scene = new Mesh();
+buildStreet(scene);
+const STATIC = scene.build(gl);
+initNPC();
+
+/* 动态：人物 + 幌子 */
+const dyn = new Mesh();
+const DYN_CAP = 400000;
+let dynData = new Float32Array(DYN_CAP * 10);
+let dynBuf = { p: gl.createBuffer(), n: gl.createBuffer(), c: gl.createBuffer(), count: 0 };
+
+/* 光晕点 */
+let glowPos = new Float32Array(LANTERNS.length * 3);
+let glowSize = new Float32Array(LANTERNS.length * 2);
+LANTERNS.forEach((l, i) => {
+  glowPos[i*3] = l[0]; glowPos[i*3+1] = l[1]; glowPos[i*3+2] = l[2];
+  glowSize[i*2] = l[3] * 1.5; glowSize[i*2+1] = 0.9;
+});
+const glowBuf = { p: makeBuf(gl, glowPos), s: makeBuf(gl, glowSize) };
+
+/* ============ 时段 ============ */
+const L = a => a.map(v => Math.pow(v, 2.2));
+const PRESETS = {
+  day: { sun:[0.40,0.80,-0.44], sunCol:L([1.00,0.97,0.92]), sunI:1.10, sky:L([0.66,0.72,0.82]), gnd:L([0.44,0.40,0.34]),
+         fog:L([0.82,0.86,0.90]), fogD:0.0026, emis:0.0, glow:0.0 },
+  dusk:{ sun:[0.58,0.26,-0.55], sunCol:L([1.00,0.74,0.50]), sunI:1.00, sky:L([0.60,0.54,0.54]), gnd:L([0.38,0.32,0.26]),
+         fog:L([0.82,0.72,0.64]), fogD:0.0032, emis:0.6, glow:0.6 },
+  night:{sun:[0.25,0.62,0.32], sunCol:L([0.40,0.48,0.68]), sunI:0.45, sky:L([0.20,0.24,0.36]), gnd:L([0.13,0.13,0.16]),
+         fog:L([0.13,0.15,0.24]), fogD:0.0055, emis:1.6, glow:1.0 }
+};
+let preset = "dusk";
+const cur = JSON.parse(JSON.stringify(PRESETS.dusk));
+
+/* ============ 相机与输入 ============ */
+const player = { x: 6.5, y: 1.68, z: 0.4, yaw: 0, pitch: -0.03 };
+const keys = {};
+let locked = false, started = false;
+
+const params = new URLSearchParams(location.search);
+if(params.get("x")) player.x = parseFloat(params.get("x"));
+if(params.get("z")) player.z = parseFloat(params.get("z"));
+if(params.get("yaw")) player.yaw = parseFloat(params.get("yaw"));
+if(params.get("pitch")) player.pitch = parseFloat(params.get("pitch"));
+if(params.get("t")) preset = params.get("t");
+if(params.get("auto")) { started = true; document.getElementById("start").style.display = "none"; }
+
+document.getElementById("enter").onclick = () => {
+  started = true;
+  document.getElementById("start").style.display = "none";
+  canvas.requestPointerLock();
+};
+canvas.onclick = () => { if(started && !locked) canvas.requestPointerLock(); };
+document.addEventListener("pointerlockchange", () => {
+  locked = document.pointerLockElement === canvas;
+  document.body.classList.toggle("locked", locked);
+});
+document.addEventListener("mousemove", e => {
+  if(!locked) return;
+  player.yaw -= e.movementX * 0.0022;
+  player.pitch = Math.max(-1.15, Math.min(1.15, player.pitch - e.movementY * 0.0019));
+});
+addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if(e.code === "Digit1") setPreset("day");
+  if(e.code === "Digit2") setPreset("dusk");
+  if(e.code === "Digit3") setPreset("night");
+  if(e.code === "KeyE") talk();
+});
+addEventListener("keyup", e => keys[e.code] = false);
+document.querySelectorAll("#times button").forEach(b => {
+  b.onclick = () => setPreset(b.dataset.t);
+});
+function setPreset(t){
+  preset = t;
+  document.querySelectorAll("#times button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+}
+
+/* ============ 交互：交谈 ============ */
+let talkTarget = null;
+function talk(){
+  if(!talkTarget) return;
+  const n = talkTarget;
+  document.getElementById("talkName").textContent = n.name;
+  document.getElementById("talkText").textContent = n.line;
+  document.getElementById("talk").classList.add("on");
+  clearTimeout(n._tt);
+  n._tt = setTimeout(() => document.getElementById("talk").classList.remove("on"), 4200);
+}
+
+/* ============ 每帧 ============ */
+let last = performance.now(), time = 0;
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  updatePlayer(dt);
+  updateNPCs(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+function updatePlayer(dt){
+  if(!started) return;
+  const sp = (keys["ShiftLeft"] || keys["ShiftRight"] ? 6.2 : 2.5) * dt;
+  let fx = 0, fz = 0;
+  const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+  if(keys["KeyW"]) { fx += cy; fz -= sy; }
+  if(keys["KeyS"]) { fx -= cy; fz += sy; }
+  if(keys["KeyA"]) { fx += sy; fz += cy; }
+  if(keys["KeyD"]) { fx -= sy; fz -= cy; }
+  const l = Math.hypot(fx, fz);
+  if(l > 0){
+    fx = fx/l*sp; fz = fz/l*sp;
+    const nx = player.x + fx, nz = player.z + fz;
+    if(walkable(nx, player.z) && !blocked(nx, player.z)) player.x = nx;
+    if(walkable(player.x, nz) && !blocked(player.x, nz)) player.z = nz;
+  }
+  // 行走时的轻微起伏
+  player.y = 1.68 + (l > 0 ? Math.sin(time * 11) * 0.022 : 0);
+
+  // 最近可交谈对象
+  let best = null, bd = 3.2;
+  for(const n of NPC){
+    const d = Math.hypot(n.x - player.x, n.z - player.z);
+    if(d < bd){ bd = d; best = n; }
+  }
+  talkTarget = best;
+  document.getElementById("tip").classList.toggle("on", !!best && locked);
+  const zone = player.x < 30 ? "街西 · 牌坊" : player.x > 180 ? "街东 · 连升阁" : player.x < 105 ? "街中 · 望江楼一段" : "街心 · 钟楼下";
+  document.getElementById("pos").textContent = zone + "　x " + player.x.toFixed(0) + " m";
+  document.getElementById("stat").textContent = "街上行人 " + NPC.length + " 人　·　灯笼 " + LANTERNS.length + " 盏";
+}
+
+function pickTarget(n){
+  n.tx = 8 + Math.random() * (S.x1 - 20);
+  n.tz = (Math.random() - 0.5) * 8.6;
+  n.wait = 1.2 + Math.random() * 4.5;
+}
+
+function updateNPCs(dt){
+  for(const n of NPC){
+    n.t += dt;
+    if(n.kind === 1 || n.kind === 3){
+      // 摊主 / 说书人：原地小幅晃动
+      n.yaw += Math.sin(n.t * 0.7) * 0.002;
+      continue;
+    }
+    if(n.wait > 0){ n.wait -= dt; continue; }
+    const dx = n.tx - n.x, dz = n.tz - n.z;
+    const d = Math.hypot(dx, dz);
+    if(d < 0.45){ pickTarget(n); continue; }
+    const vx = dx / d * n.speed * dt, vz = dz / d * n.speed * dt;
+    const nx = n.x + vx, nz = n.z + vz;
+    let moved = false;
+    if(walkable(nx, n.z) && !blocked(nx, n.z)) { n.x = nx; moved = true; }
+    if(walkable(n.x, nz) && !blocked(n.x, nz)) { n.z = nz; moved = true; }
+    if(!moved) pickTarget(n);
+    const want = Math.atan2(-vz, vx);
+    let diff = ((want - n.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    n.yaw += diff * Math.min(1, dt * 6);
+  }
+}
+
+/* 构建动态几何 */
+function buildDynamic(){
+  const D = { p: [], n: [], c: [] };
+  const proxy = {
+    quad(a,b,c,d,cc){ dynQuad(D, a, b, c, d, cc); }
+  };
+  for(const n of NPC){
+    const walking = !(n.kind === 1 || n.kind === 3) && n.wait <= 0;
+    pushPerson(proxy, n.x, n.z, n.yaw, walking ? n.t : 0, walking, n.sc, n.pal, n.kind);
+  }
+  // 幌子（随风摆动）
+  for(let i = 0; i < BANNERS.length; i++){
+    const b = BANNERS[i];
+    const sw = Math.sin(time * 2.2 + i * 0.8) * 0.16;
+    const w = 0.5, h = 1.35;
+    const cc = [C.woodD, [lin(150),lin(44),lin(36)], [lin(196),lin(186),lin(158)], [lin(90),lin(110),lin(126)]][i % 4];
+    const x0 = b.x - w/2, x1 = b.x + w/2;
+    const y0 = b.y, y1 = b.y - h;
+    proxy.quad([x0,y1,b.z + sw], [x1,y1,b.z + sw], [x1,y0,b.z], [x0,y0,b.z], cc);
+    proxy.quad([x0,y0,b.z], [x1,y0,b.z], [x1,y1,b.z + sw], [x0,y1,b.z + sw], cc);
+  }
+  // 上传
+  const P = new Float32Array(D.p), N = new Float32Array(D.n), Cc = new Float32Array(D.c);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf.p); gl.bufferData(gl.ARRAY_BUFFER, P, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf.n); gl.bufferData(gl.ARRAY_BUFFER, N, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf.c); gl.bufferData(gl.ARRAY_BUFFER, Cc, gl.DYNAMIC_DRAW);
+  dynBuf.count = P.length / 3;
+}
+function dynQuad(D, a, b, c, d, cc){
+  const push = (p) => { D.p.push(p[0],p[1],p[2]); };
+  const tri = (p, q, r) => {
+    const ux=q[0]-p[0], uy=q[1]-p[1], uz=q[2]-p[2];
+    const vx=r[0]-p[0], vy=r[1]-p[1], vz=r[2]-p[2];
+    let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+    const l=Math.hypot(nx,ny,nz)||1; nx/=l; ny/=l; nz/=l;
+    for(const s of [p,q,r]){ D.p.push(s[0],s[1],s[2]); D.n.push(nx,ny,nz); D.c.push(cc[0],cc[1],cc[2],0); }
+  };
+  if(d) { tri(a,b,c); tri(a,c,d); } else { tri(a,b,c); }
+}
+
+function bindAttrib(bufObj, count){
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufObj);
+  gl.enableVertexAttribArray(A.pos); gl.vertexAttribPointer(A.pos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufObj);
+  return count;
+}
+
+function setBuf(buf, loc, size){
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+}
+
+let DPR = Math.min(devicePixelRatio || 1, 2);
+function resize(){
+  const w = Math.floor(innerWidth * DPR), h = Math.floor(innerHeight * DPR);
+  if(canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+}
+addEventListener("resize", resize);
+
+function smooth(cur, tgt, k){
+  for(const key in tgt){
+    const v = tgt[key], c = cur[key];
+    if(typeof v === "number"){ cur[key] = c + (v - c) * k; }
+    else if(Array.isArray(v)){
+      if(!Array.isArray(c)) { cur[key] = v.slice(); }
+      else { for(let i=0;i<v.length;i++) cur[key][i] = c[i] + (v[i]-c[i])*k; }
+    }
+  }
+}
+
+function render(){
+  resize();
+  const P = PRESETS[preset];
+  smooth(cur, P, 0.06);
+
+  const asp = canvas.width / canvas.height;
+  const proj = M4.persp(1.16, asp, 0.1, 900);
+  const eye = [player.x, player.y, player.z];
+  const dir = [Math.cos(player.yaw)*Math.cos(player.pitch), Math.sin(player.pitch), -Math.sin(player.yaw)*Math.cos(player.pitch)];
+  const ctr = [eye[0]+dir[0], eye[1]+dir[1], eye[2]+dir[2]];
+  const view = M4.lookAt(eye, ctr, [0,1,0]);
+  const vp = M4.mul(proj, view);
+
+  gl.clearColor(Math.pow(cur.fog[0],1/2.2), Math.pow(cur.fog[1],1/2.2), Math.pow(cur.fog[2],1/2.2), 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(U.uVP, false, vp);
+  const sl = Math.hypot(...cur.sun);
+  gl.uniform3f(U.uSun, cur.sun[0]/sl, cur.sun[1]/sl, cur.sun[2]/sl);
+  gl.uniform3f(U.uSunCol, cur.sunCol[0]*cur.sunI, cur.sunCol[1]*cur.sunI, cur.sunCol[2]*cur.sunI);
+  gl.uniform3f(U.uSky, cur.sky[0], cur.sky[1], cur.sky[2]);
+  gl.uniform3f(U.uGnd, cur.gnd[0], cur.gnd[1], cur.gnd[2]);
+  gl.uniform3f(U.uFogCol, cur.fog[0], cur.fog[1], cur.fog[2]);
+  gl.uniform3f(U.uCam, eye[0], eye[1], eye[2]);
+  gl.uniform1f(U.uFog, cur.fogD);
+  gl.uniform1f(U.uEmis, cur.emis);
+
+  // 静态
+  setBuf(STATIC.vbo, A.pos, 3);
+  setBuf(STATIC.nbo, A.nrm, 3);
+  setBuf(STATIC.cbo, A.col, 4);
+  gl.drawArrays(gl.TRIANGLES, 0, STATIC.count);
+
+  // 动态
+  buildDynamic();
+  setBuf(dynBuf.p, A.pos, 3);
+  setBuf(dynBuf.n, A.nrm, 3);
+  setBuf(dynBuf.c, A.col, 4);
+  gl.drawArrays(gl.TRIANGLES, 0, dynBuf.count);
+
+  // 灯笼光晕
+  if(cur.glow > 0.02){    gl.useProgram(gProg);
+    gl.uniformMatrix4fv(GU.uVP, false, vp);
+    gl.uniform1f(GU.uScale, canvas.height * 0.78);
+    gl.uniform3f(GU.uCol, 1.0, 0.62, 0.34);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    setBuf(glowBuf.p, GA.pos, 3);
+    setBuf(glowBuf.s, GA.size, 2);
+    gl.drawArrays(gl.POINTS, 0, LANTERNS.length);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+  if(!window.__dbg){
+    window.__dbg = 1;
+    document.getElementById("dbg").textContent = "DBG " + STATIC.count + " | " + dynBuf.count + " | glErr " + gl.getError() + " | "
+      + canvas.width + "x" + canvas.height + " | fog " + cur.fog.map(v => v.toFixed(2)).join(",") + " | " + (window.__err || "ok");
+  }
+}
+
+resize();
+requestAnimationFrame(frame);
+window.addEventListener("load", () => { if(params.get("shot")) { render(); } });
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
